@@ -33,7 +33,12 @@ const conversations = computed(() => {
       isRoom: false
     }))
   const room = { id: GENERAL_ID, name: 'General', online: true, isRoom: true }
-  return [room, ...people].map(c => ({ ...c, unread: chat.unread[c.id] ?? 0 }))
+  return [room, ...people].map(c => ({
+    ...c,
+    unread: chat.unread[c.id] ?? 0,
+    lastMessage: chat.messages[c.id]?.at(-1) ?? null,
+    typing: Object.keys(chat.typing[c.id] ?? {})
+  }))
 })
 
 const activeConversation = computed(() =>
@@ -66,8 +71,10 @@ onBeforeUnmount(() => document.removeEventListener('visibilitychange', onVisibil
 
 .chat-container {
   background: var(--surface);
-  box-shadow: 0 2px 36px rgba(45, 49, 63, 0.36);
-  border-radius: 6px;
+  box-shadow: 0 30px 80px -20px rgba(27, 39, 94, 0.45), 0 0 0 1px rgba(255, 255, 255, 0.6) inset;
+  border-radius: 24px;
+  overflow: hidden;
+  animation: container-in 0.6s var(--ease-out) both;
   margin: 40px auto;
   max-width: 900px;
   width: calc(100% - 20px);
@@ -76,8 +83,17 @@ onBeforeUnmount(() => document.removeEventListener('visibilitychange', onVisibil
   display: flex;
 }
 
+@keyframes container-in {
+  from { opacity: 0; transform: translateY(16px) scale(0.98); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .chat-container { animation: none; }
+}
+
 @media (max-width: 635px) {
   .chat-container {
+    border-radius: 16px;
     margin: 10px auto;
     height: calc(100vh - 70px);
   }
