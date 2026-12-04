@@ -34,16 +34,19 @@ Then open http://localhost:3000.
 
 ## Deploy to Railway
 
-The repo includes a [`railway.json`](railway.json) config, which Railway reads on every deploy.
+Railway keeps this app's build and deploy settings in its dashboard, not in the repo.
 
 1. Push this repo to GitHub.
-2. In Railway, create a new project from the GitHub repo. Install Railway's GitHub App for the repo when it asks.
-3. Railway installs dependencies with `npm install`, runs `npm run build`, starts the app with `npm start`, and checks `/healthz`. It takes the Node version from `.node-version`.
-4. If the service has no public URL yet, generate a domain under the service's **Settings → Networking**.
+2. In Railway, create a new project from the GitHub repo. Install Railway's GitHub App for the repo when it asks. Railway starts the first deploy right away.
+3. In the service's **Settings**, set the values below. Railway holds the changes until you click **Deploy**.
+   - **Custom Build Command:** `npm run build`
+   - **Custom Start Command:** `npm start`
+   - **Healthcheck Path:** `/healthz`
+4. If the service has no public URL yet, generate a domain under **Settings → Networking**.
 
-Every push to `master` deploys again. Chat history is lost on each deploy or restart.
+When it creates the project, Railway may copy the build command, health check and a `NODE_VERSION` variable from `render.yaml`. The copied build command, `npm ci && npm run build`, fails on Railway, so the first deploy fails until you change it. Railway already installs dependencies with `npm install` in its own step, and `npm ci` in the build step fails with `EBUSY` on `node_modules/.vite`, a cache folder Railway mounts during the build.
 
-Keep `npm ci` out of the build command. Railway's builder installs dependencies in its own step before the build, and `npm ci` in the build step fails with `EBUSY` on `node_modules/.vite`, a cache folder Railway mounts during the build.
+Railway takes the Node version from `.node-version`. Every push to `master` deploys again, and chat history is lost on each deploy or restart.
 
 ### Render
 
