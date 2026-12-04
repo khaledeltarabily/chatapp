@@ -1,244 +1,280 @@
 <template>
-  <div class="chat-main">
+  <section class="chat-main" :aria-label="`Chat with ${conversation.name}`">
     <div class="header">
-      {{ activeContact.name }}
-    </div>
-    <div
-      v-if="loadingMessages"
-      class="loading-messages"
-    >
-      <spinner/>
-      <span class="loading-title">
-        Loading Messages...
+      <span class="header-name">{{ conversation.isRoom ? '# ' : '' }}{{ conversation.name }}</span>
+      <span v-if="!conversation.isRoom" class="presence">
+        {{ conversation.online ? 'online' : 'offline' }}
       </span>
+      <span v-else class="presence">{{ onlineCount }} online</span>
     </div>
-    <div
-      v-else-if="messages.length === 0"
-      class="empty-state"
-    >
-      <img
-        class="empty-state-image"
-        src="../assets/empty-state.svg"
-      >
-      <h2 class="empty-state-title">
-        No new message?
-      </h2>
-      <span class="empty-state-description">
-        Send your first message below.
-      </span>
+
+    <div v-if="!loaded" class="loading-messages">
+      <loading-spinner />
+      <span class="loading-title">Loading messages…</span>
+    </div>
+    <div v-else-if="messages.length === 0" class="empty-state">
+      <img class="empty-state-image" src="../assets/empty-state.svg" alt="">
+      <h2 class="empty-state-title">No messages yet</h2>
+      <span class="empty-state-description">Send the first one below.</span>
     </div>
     <chat-messages
       v-else
-      ref="messagesContainer"
       :messages="messages"
+      :show-names="conversation.isRoom"
     />
-    <form
-      class="chat-input-form"
-      @submit.prevent="sendMessage"
-    >
+
+    <div class="typing" aria-live="polite">
+      <template v-if="typingText">
+        <span>{{ typingText }}</span>
+        <span class="dots" aria-hidden="true"><i /><i /><i /></span>
+      </template>
+    </div>
+
+    <form class="chat-input-form" @submit.prevent="send">
       <input
+        ref="input"
+        v-model="text"
         class="chat-input"
-        v-model="messageText"
         type="text"
-        placeholder="Type something"
-        required="required"
-        :disabled="sendingMessage"
+        maxlength="1000"
+        :placeholder="`Message ${conversation.isRoom ? '#' : ''}${conversation.name}`"
+        :disabled="sending"
+        @input="onInput"
+        @blur="stopTyping"
       >
-      <spinner
-        v-if="sendingMessage"
-        class="sending-message-spinner"
-        :size="20"
-      />
+      <loading-spinner v-if="sending" class="sending-message-spinner" :size="20" />
+      <button v-else class="send-button" :disabled="!text.trim()">Send</button>
     </form>
-  </div>
+    <p v-if="error" class="error" role="alert">{{ error }}</p>
+  </section>
 </template>
 
-<script>
-import { CometChat } from '@cometchat-pro/chat'
-import ChatMessages from '@/components/ChatMessages'
-import Spinner from '@/components/Spinner'
+<script setup>
+import { computed, nextTick, ref, watch } from 'vue'
+import ChatMessages from './ChatMessages.vue'
+import LoadingSpinner from './LoadingSpinner.vue'
+import { chat, sendMessage, setTyping } from '../chat.js'
 
-export default {
-  components: {
-    ChatMessages,
-    Spinner
-  },
+const TYPING_IDLE_MS = 1500
 
-  props: {
-    activeContact: {
-      type: Object,
-      default: null
-    }
-  },
+const props = defineProps({
+  conversation: { type: Object, required: true }
+})
 
-  data () {
-    return {
-      loadingMessages: false,
-      messages: [],
-      messageText: '',
-      sendingMessage: false
-    }
-  },
+const text = ref('')
+const sending = ref(false)
+const error = ref('')
+const input = ref(null)
+let typingTimer = null
 
-  mounted () {
-    const listenerID = 'UNIQUE_LISTENER_ID'
-    CometChat.addMessageListener(
-      listenerID,
-      new CometChat.MessageListener({
-        onTextMessageReceived: message => {
-          if (message.sender.uid === this.activeContact.uid) {
-            this.messages.push(message)
-          }
-          this.$nextTick(() => {
-            this.scrollToBottom()
-          })
-        }
-      })
-    )
-  },
+const messages = computed(() => chat.messages[props.conversation.id] ?? [])
+const loaded = computed(() => Boolean(chat.loaded[props.conversation.id]))
+const onlineCount = computed(() => Object.values(chat.users).filter(u => u.online).length)
 
-  watch: {
-    'activeContact.uid': {
-      immediate: true,
-      handler () {
-        this.loadMessages()
-      }
-    }
-  },
+const typingText = computed(() => {
+  const names = Object.keys(chat.typing[props.conversation.id] ?? {})
+  if (names.length === 0) return ''
+  if (names.length === 1) return `${names[0]} is typing`
+  if (names.length === 2) return `${names[0]} and ${names[1]} are typing`
+  return 'Several people are typing'
+})
 
-  methods: {
-    loadMessages () {
-      this.loadingMessages = true
-      const messagesRequest = new CometChat.MessagesRequestBuilder()
-        .setUID(this.activeContact.uid)
-        .build()
-      messagesRequest.fetchPrevious()
-        .then(messages => {
-          this.messages = messages
-          this.loadingMessages = false
-          this.$nextTick(() => {
-            this.scrollToBottom()
-          })
-        })
-        .catch(error => {
-          console.log('error', error)
-          this.loadingMessages = false
-        })
-    },
+watch(() => props.conversation.id, () => {
+  stopTyping()
+  text.value = ''
+  error.value = ''
+  nextTick(() => input.value?.focus())
+})
 
-    sendMessage () {
-      this.sendingMessage = true
-      const textMessage = new CometChat.TextMessage(
-        this.activeContact.uid,
-        this.messageText,
-        CometChat.MESSAGE_TYPE.TEXT,
-        CometChat.RECEIVER_TYPE.USER
-      )
+function onInput () {
+  clearTimeout(typingTimer)
+  if (!text.value.trim()) return stopTyping()
+  setTyping(true)
+  typingTimer = setTimeout(stopTyping, TYPING_IDLE_MS)
+}
 
-      CometChat.sendMessage(textMessage)
-        .then(message => {
-          this.sendingMessage = false
-          this.messageText = ''
-          this.messages.push(message)
-          this.$nextTick(() => {
-            this.scrollToBottom()
-          })
-        })
-        .catch(error => {
-          console.log(error)
-          this.sendingMessage = false
-        })
-    },
+function stopTyping () {
+  clearTimeout(typingTimer)
+  setTyping(false)
+}
 
-    scrollToBottom () {
-      const messagesContainer = this.$refs.messagesContainer
-      if (messagesContainer) {
-        messagesContainer.$el.scrollTo(0, messagesContainer.$el.scrollHeight + 30)
-      }
-    }
+async function send () {
+  const body = text.value.trim()
+  if (!body) return
+  stopTyping()
+  sending.value = true
+  error.value = ''
+  try {
+    await sendMessage(body)
+    text.value = ''
+  } catch (e) {
+    error.value = e.message === 'operation has timed out'
+      ? 'Message not sent: the server did not answer.'
+      : e.message
+  } finally {
+    sending.value = false
+    nextTick(() => input.value?.focus())
   }
 }
 </script>
 
-<style lang="stylus" scoped>
-.chat-main
-  border-left: 1px solid #BDCCD7
-  background: #F8F9FB
-  border-radius: 0 6px 6px 0
-  display: flex
-  justify-content: space-between
-  flex-direction: column
-  max-height: 100%
+<style scoped>
+.chat-main {
+  flex: 1;
+  min-width: 0;
+  border-left: 1px solid var(--line);
+  background: var(--canvas);
+  border-radius: 0 6px 6px 0;
+  display: flex;
+  flex-direction: column;
+}
 
-.header
-  background: #FFFFFE
-  font-family: 'Roboto', sans-serif
-  font-weight: normal
-  font-size: 15px
-  line-height: 18px
-  color: #2D313F
-  padding: 20px 25px
-  border-bottom: 1px solid #BDCCD7
-  border-radius: 0 6px 0 0
+.header {
+  background: var(--surface);
+  font-size: 15px;
+  padding: 20px 25px;
+  border-bottom: 1px solid var(--line);
+  border-radius: 0 6px 0 0;
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+}
 
-.empty-state
-  display: flex
-  justify-content: center
-  align-items: center
-  flex-direction: column
-  margin-top: 50px
+.header-name {
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 
-.empty-state-title
-  font-family: 'Abril Fatface', cursive
-  font-weight: normal
-  font-size: 26px
-  line-height: 35px
-  text-align: center
-  color: #1B47DB
-  margin: 15px 0
+.presence {
+  font-size: 12px;
+  color: #888;
+}
 
-.empty-state-description
-  font-family: 'Roboto', sans-serif
-  font-weight: normal
-  font-size: 16px
-  line-height: 22px
-  text-align: center
-  color: #2D313F
-  mix-blend-mode: normal
-  opacity: 0.8
+.empty-state,
+.loading-messages {
+  flex: 1;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  flex-direction: column;
+  padding: 20px;
+}
 
-.chat-input-form
-  background: #FFFFFF
-  display: flex
-  box-shadow: 0px -1px 0px rgba(189, 204, 215, 0.544362)
+.empty-state-image {
+  max-width: 200px;
+  max-height: 40%;
+}
 
-.sending-message-spinner
-  padding: 15px
+.empty-state-title {
+  font-family: var(--display-font);
+  font-weight: normal;
+  font-size: 26px;
+  color: var(--brand);
+  margin: 15px 0 8px;
+}
 
-.chat-input
-  width: 100%
-  background: #FFFFFF
-  border: none
-  outline: none
-  resize: none
-  border-radius: 0 0 6px 0
-  font-family: 'Roboto', sans-serif
-  font-weight: normal
-  font-size: 16px
-  color: #333
-  padding: 20px
+.empty-state-description {
+  font-size: 16px;
+  opacity: 0.8;
+}
 
-.chat-input::placeholder
-  color: #BBBEBE
+.loading-title {
+  margin-top: 20px;
+  font-size: 18px;
+}
 
-.loading-messages
-  display: flex
-  flex-direction: column
-  align-items: center
-  justify-content: center
+.typing {
+  height: 24px;
+  padding: 0 20px;
+  font-size: 12px;
+  font-style: italic;
+  color: #666;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
 
-.loading-title
-  font-family: 'Roboto', sans-serif
-  margin-top: 20px
-  font-size: 20px
+.dots {
+  display: inline-flex;
+  gap: 3px;
+}
+
+.dots i {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: #999;
+  animation: bounce 1.2s infinite ease-in-out;
+}
+
+.dots i:nth-child(2) { animation-delay: 0.15s; }
+.dots i:nth-child(3) { animation-delay: 0.3s; }
+
+@keyframes bounce {
+  0%, 60%, 100% { transform: translateY(0); opacity: 0.5; }
+  30% { transform: translateY(-4px); opacity: 1; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dots i { animation: none; }
+}
+
+.chat-input-form {
+  background: #fff;
+  display: flex;
+  align-items: center;
+  box-shadow: 0 -1px 0 rgba(189, 204, 215, 0.55);
+  border-radius: 0 0 6px 0;
+}
+
+.chat-input {
+  flex: 1;
+  min-width: 0;
+  background: transparent;
+  border: none;
+  outline: none;
+  font: inherit;
+  font-size: 16px;
+  color: #333;
+  padding: 20px;
+}
+
+.chat-input::placeholder {
+  color: var(--offline);
+}
+
+.send-button {
+  margin-right: 12px;
+  background: var(--brand);
+  color: #fff;
+  border: none;
+  border-radius: 4px;
+  padding: 9px 16px;
+  font-weight: bold;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.send-button:hover:not(:disabled) {
+  background: var(--brand-hover);
+}
+
+.send-button:disabled {
+  background: var(--brand-disabled);
+  cursor: default;
+}
+
+.sending-message-spinner {
+  padding: 0 24px;
+}
+
+.error {
+  margin: 0;
+  padding: 6px 20px;
+  font-size: 13px;
+  color: #C62D4A;
+  background: #fff;
+}
 </style>

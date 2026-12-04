@@ -1,27 +1,30 @@
-import Vue from 'vue'
-import Router from 'vue-router'
+import { createRouter, createWebHistory } from 'vue-router'
 import Login from './views/Login.vue'
 import Chat from './views/Chat.vue'
+import { chat, connect, savedUsername } from './chat.js'
 
-Vue.use(Router)
-
-export default new Router({
-  mode: 'history',
+const router = createRouter({
+  history: createWebHistory(),
   routes: [
-    {
-      path: '/',
-      name: 'home',
-      redirect: 'login'
-    },
-    {
-      path: '/login',
-      name: 'login',
-      component: Login
-    },
-    {
-      path: '/chat',
-      name: 'chat',
-      component: Chat
-    }
+    { path: '/', redirect: '/login' },
+    { path: '/login', name: 'login', component: Login },
+    { path: '/chat', name: 'chat', component: Chat, meta: { requiresSession: true } },
+    { path: '/:pathMatch(.*)*', redirect: '/login' }
   ]
 })
+
+router.beforeEach(async to => {
+  if (to.meta.requiresSession && !chat.me) {
+    // After a page reload, rejoin with the name used in this tab.
+    const saved = savedUsername()
+    if (!saved) return { name: 'login' }
+    try {
+      await connect(saved)
+    } catch {
+      return { name: 'login' }
+    }
+  }
+  if (to.name === 'login' && chat.me) return { name: 'chat' }
+})
+
+export default router

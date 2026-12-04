@@ -1,134 +1,85 @@
 <template>
-  <div
-    v-if="loggedIn && activeContact"
-    class="chat-page"
-  >
-    <navbar/>
+  <div class="chat-page">
+    <app-navbar />
+    <div v-if="chat.status === 'reconnecting'" class="banner" role="status">
+      Connection lost. Reconnecting…
+    </div>
     <div class="chat-container">
       <chat-sidebar
-        :contacts="contacts"
-        :active-contact-id="activeContactUid"
-        @select-contact="setActiveContactUid"
+        :conversations="conversations"
+        :active-id="chat.activeId"
+        @select="selectConversation"
       />
-      <chat-main :active-contact="activeContact"/>
+      <chat-main :conversation="activeConversation" />
     </div>
   </div>
 </template>
 
-<script>
-import Navbar from '@/components/Navbar'
-import ChatSidebar from '@/components/ChatSidebar'
-import ChatMain from '@/components/ChatMain'
-import { CometChat } from '@cometchat-pro/chat'
-import Vue from 'vue'
+<script setup>
+import { computed, onBeforeUnmount, onMounted } from 'vue'
+import AppNavbar from '../components/AppNavbar.vue'
+import ChatSidebar from '../components/ChatSidebar.vue'
+import ChatMain from '../components/ChatMain.vue'
+import { chat, dmId, GENERAL_ID, selectConversation } from '../chat.js'
 
-export default {
-  components: {
-    Navbar,
-    ChatSidebar,
-    ChatMain
-  },
+const conversations = computed(() => {
+  const people = Object.values(chat.users)
+    .filter(user => user.name !== chat.me)
+    .sort((a, b) => (b.online - a.online) || a.name.localeCompare(b.name))
+    .map(user => ({
+      id: dmId(chat.me, user.name),
+      name: user.name,
+      online: user.online,
+      isRoom: false
+    }))
+  const room = { id: GENERAL_ID, name: 'General', online: true, isRoom: true }
+  return [room, ...people].map(c => ({ ...c, unread: chat.unread[c.id] ?? 0 }))
+})
 
-  data () {
-    return {
-      loggedIn: false,
-      contacts: [],
-      activeContactUid: null
-    }
-  },
+const activeConversation = computed(() =>
+  conversations.value.find(c => c.id === chat.activeId) ?? conversations.value[0]
+)
 
-  computed: {
-    activeContact () {
-      return this.contacts
-        .find(user => user.uid === this.activeContactUid)
-    }
-  },
-
-  created () {
-    this.loadCurrentUser()
-    this.loadContacts()
-
-    const listenerID = 'UNIQUE_LISTENER_ID'
-    CometChat.addUserListener(
-      listenerID,
-      new CometChat.UserListener({
-        onUserOnline: onlineUser => {
-          const index = this.contacts.findIndex(user => user.uid === onlineUser.uid)
-          this.$set(this.contacts, index, { ...this.contacts[index], isOnline: true })
-        },
-
-        onUserOffline: offlineUser => {
-          const index = this.contacts.findIndex(user => user.uid === offlineUser.uid)
-          this.$set(this.contacts, index, { ...this.contacts[index], isOnline: false })
-        }
-      })
-    )
-  },
-
-  methods: {
-    loadCurrentUser () {
-      CometChat.getLoggedinUser()
-        .then(user => {
-          this.loggedIn = true
-          Vue.prototype.$currentUser = {
-            uid: user.uid,
-            name: user.name,
-            avatar: user.avatar
-          }
-        })
-        .catch(error => {
-          this.$router.push({ name: 'login' })
-          console.log('error', error)
-        })
-    },
-
-    loadContacts () {
-      const usersRequest = new CometChat.UsersRequestBuilder().setLimit(5).build()
-      usersRequest.fetchNext()
-        .then(usersList => {
-          this.contacts = usersList.map(user => ({
-            uid: user.uid,
-            name: user.name,
-            avatar: user.avatar,
-            isOnline: user.status === 'online'
-          }))
-          this.activeContactUid = this.contacts[0].uid
-        })
-    },
-
-    setActiveContactUid (uid) {
-      this.activeContactUid = uid
-    }
-  }
+// Count messages from other tabs as unread while this tab is hidden.
+function onVisibilityChange () {
+  if (!document.hidden) chat.unread[chat.activeId] = 0
 }
+onMounted(() => document.addEventListener('visibilitychange', onVisibilityChange))
+onBeforeUnmount(() => document.removeEventListener('visibilitychange', onVisibilityChange))
 </script>
 
-<style lang="stylus" scoped>
-.chat-page
-  background: url('../assets/chat-background.svg')
-  background-repeat: no-repeat
-  background-size: cover
-  background-position: top center
-  min-height: 100%
+<style scoped>
+.chat-page {
+  background: url('../assets/chat-background.svg') no-repeat top center / cover;
+  min-height: 100%;
+  display: flex;
+  flex-direction: column;
+}
 
-.chat-container
-  background: #FFFFFE
-  box-shadow: 0px 2px 36px rgba(45, 49, 63, 0.357436)
-  border-radius: 6px
-  margin: 50px auto 50px
-  max-width: 800px
-  width: calc(100% - 20px)
-  height: 500px
-  min-height: 500px
-  display: flex
-  justify-content: space-between
+.banner {
+  background: #FFF4D6;
+  color: #6B5000;
+  text-align: center;
+  padding: 8px;
+  font-size: 14px;
+}
 
-.chat-sidebar
-  width: 240px
-.chat-main
-  flex: 1
+.chat-container {
+  background: var(--surface);
+  box-shadow: 0 2px 36px rgba(45, 49, 63, 0.36);
+  border-radius: 6px;
+  margin: 40px auto;
+  max-width: 900px;
+  width: calc(100% - 20px);
+  height: calc(100vh - 140px);
+  min-height: 420px;
+  display: flex;
+}
 
-@media (max-width: 635px)
-  .chat-sidebar
-    width: 90px
+@media (max-width: 635px) {
+  .chat-container {
+    margin: 10px auto;
+    height: calc(100vh - 70px);
+  }
+}
 </style>
